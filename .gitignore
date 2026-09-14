@@ -1,0 +1,36 @@
+# macOS / Codex local state
+.DS_Store
+.asset-download-start
+.codex_work/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+
+# Downloaded and generated media. Keep these local or in approved asset storage.
+51以後_サムネイル/
+51以後_バッチ/
+講師写真/
+work/
+*.mp4
+*.mov
+*.srt
+*.png
+*.jpg
+*.jpeg
+*.JPG
+*.JPEG
+
+# Generated reports and operational exports that contain internal course data.
+hajimari_subtitle_audit/
+cpm_subtitle_audit/
+*.csv
+*.tsv
+*.json
+
+# Keep only the current dashboard source. Earlier snapshots remain local history.
+bv-dashboard-fixed-20260817*.html
+!bv-dashboard-fixed-20260817-v6.html
