@@ -334,6 +334,7 @@ tr:last-child td{border-bottom:none;}
         </div>
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;"><input type="checkbox" id="b-tag" checked> <span id="b-tag-label">タグ生成</span></label>
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;"><input type="checkbox" id="b-cpm"> <span>＋CPM</span></label>
+        <button class="btn btn-secondary btn-sm" onclick="openReencodeModal()">🔁 Re-encode</button>
         <button class="btn btn-primary btn-sm" onclick="confirmBatch()"><span data-i18n="batch_run">🚀 実行</span></button>
         <button class="btn btn-danger btn-sm" onclick="deleteSelectedVods()"><span data-i18n="btn_delete">🗑 削除</span></button>
         <button class="btn btn-secondary btn-sm" onclick="selectNoneVods()"><span data-i18n="btn_deselect">✕ 解除</span></button>
@@ -751,6 +752,36 @@ tr:last-child td{border-bottom:none;}
       <button class="btn btn-primary" onclick="uploadSubtitle()"><span data-i18n="btn_upload">⬆ アップロード</span></button>
       <button class="btn btn-secondary" onclick="document.getElementById('sub-upload-modal').style.display='none'" data-i18n="btn_cancel">キャンセル</button>
     </div>
+  </div>
+</div>
+
+
+<!-- Re-encode: independent of existing batch generation settings -->
+<div class="modal-bg" id="reencode-modal" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="reencode-title">
+  <div class="modal" style="width:640px;max-width:96vw;">
+    <div class="modal-title" id="reencode-title">🔁 VOD Re-encode / Profile 変更</div>
+    <div id="reencode-scope" style="font-size:12px;color:var(--muted);margin-bottom:12px;"></div>
+    <div class="form-group">
+      <label>Profile Set</label>
+      <select id="reencode-profile" onchange="onReencodeProfileChange()">
+        <option value="c21ca844-ad4f-42bb-8368-c32aaa4f248e">Default（システム標準）</option>
+        <option value="2c3e4f3c-0509-4ec5-8004-05213b16767e">H.264-720P-ONLY-30fps</option>
+        <option value="f1d228dd-90d1-4304-be67-f3cca72e7c11">HMN-720p-480p-360p-noDRM</option>
+        <option value="custom">Custom Profile Set ID（手動入力）</option>
+      </select>
+    </div>
+    <div class="form-group" id="reencode-custom-wrap" style="display:none;margin-top:10px;">
+      <label>Profile Set ID</label>
+      <input id="reencode-custom" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" oninput="clearReencodePreview()" autocomplete="off" spellcheck="false">
+    </div>
+    <p style="font-size:11px;color:var(--yellow);margin:12px 0;">⚠️ 既存 VOD に新しいエンコードジョブを作成します。配信切替・字幕・DRM への影響はバックエンド仕様に依存します。まず QA で確認してください。</p>
+    <div id="reencode-preview" style="font-size:12px;margin:10px 0;max-height:240px;overflow-y:auto;"></div>
+    <div class="btn-row">
+      <button class="btn btn-secondary" id="reencode-check" onclick="prepareReencode()">🔍 Profile / VOD 検証</button>
+      <button class="btn btn-primary" id="reencode-submit" onclick="executeReencode()" disabled>🚀 Re-encode 実行</button>
+      <button class="btn btn-secondary" id="reencode-close" onclick="closeReencodeModal()">閉じる</button>
+    </div>
+    <div class="log-box" id="reencode-log" style="display:none;margin-top:14px;max-height:210px;" aria-live="polite"></div>
   </div>
 </div>
 
@@ -3151,6 +3182,7 @@ function renderVodTable(){
       <td class="td-sum"><span class="badge badge-gray">…</span></td>
       <td class="td-tag"><span class="badge badge-gray">…</span></td>
       <td style="white-space:nowrap;">
+        <button class="btn btn-secondary btn-xs" onclick="openReencodeModal('${id}')" title="Profile を変更して再エンコード">🔁</button>
         <button class="btn btn-secondary btn-xs" onclick="loadVodDetail('${id}')" title="更新">🔄</button>
         <button class="btn btn-secondary btn-xs" onclick="openSubUpload('${id}','${name.replace(/'/g,"\\'")}')" title="字幕UP">📄+</button>
         <button class="btn btn-secondary btn-xs" onclick="forceSummary('${id}')" title="摘要強制重産">📝↺</button>
@@ -3185,6 +3217,7 @@ function renderIncompleteTable(){
       <td class="td-sum">${sumStatusBadge(d?.sumStatus,d?.sumResults,id,d?.succeededSubs)}</td>
       <td class="td-tag">${tagStatusBadge(d?.tagStatus,id,d?.succeededSubs)}</td>
       <td style="white-space:nowrap;">
+        <button class="btn btn-secondary btn-xs" onclick="openReencodeModal('${id}')" title="再エンコード">🔁</button>
         <button class="btn btn-secondary btn-xs" onclick="loadVodDetail('${id}')">🔄</button>
         <button class="btn btn-secondary btn-xs" onclick="openSubUpload('${id}','${name.replace(/'/g,"\\'")}')" title="字幕UP">📄+</button>
       </td>
@@ -6700,6 +6733,126 @@ async function runCertBatchCreate(){
   toast(`証明書テンプレート作成完了：${ok}件 / 失敗:${fail}件`, ok>0?'success':'error');
 }
 // ════ 証明書テンプレート 一括作成 終 ═══════════════════════
+
+
+// ════ VOD RE-ENCODE / PROFILE SET ════════════════════════
+// POST uses the verified CMS request payload; never reuse response body as payload.
+const REENCODE_PROFILES={
+  'c21ca844-ad4f-42bb-8368-c32aaa4f248e':'Default',
+  '2c3e4f3c-0509-4ec5-8004-05213b16767e':'H.264-720P-ONLY-30fps',
+  'f1d228dd-90d1-4304-be67-f3cca72e7c11':'HMN-720p-480p-360p-noDRM'
+};
+let reencodeTargets=[],reencodeReady=null,reencodeBusy=false;
+function reencodeProfileId(){
+  const value=document.getElementById('reencode-profile').value;
+  return (value==='custom'?document.getElementById('reencode-custom').value:value).trim();
+}
+function reencodeLog(message){
+  const el=document.getElementById('reencode-log');el.style.display='block';
+  const line=document.createElement('div');line.textContent=message;el.appendChild(line);el.scrollTop=el.scrollHeight;
+}
+function clearReencodePreview(){
+  reencodeReady=null;
+  document.getElementById('reencode-submit').disabled=true;
+  document.getElementById('reencode-preview').textContent='Profile / VOD 検証後に実行できます。';
+}
+function onReencodeProfileChange(){
+  document.getElementById('reencode-custom-wrap').style.display=document.getElementById('reencode-profile').value==='custom'?'flex':'none';
+  clearReencodePreview();
+}
+function openReencodeModal(singleId){
+  if(reencodeBusy){toast('Re-encode を実行中です','error');return;}
+  reencodeTargets=singleId?[singleId]:Array.from(selectedVodIds);
+  if(!reencodeTargets.length){toast('先に VOD を選択してください','error');return;}
+  document.getElementById('reencode-modal').style.display='flex';
+  document.getElementById('reencode-scope').textContent=`対象 ${reencodeTargets.length} 件（選択された VOD）`;
+  document.getElementById('reencode-log').replaceChildren();
+  document.getElementById('reencode-log').style.display='none';
+  document.getElementById('reencode-check').disabled=false;
+  document.getElementById('reencode-close').disabled=false;
+  clearReencodePreview();
+}
+function closeReencodeModal(){
+  if(reencodeBusy)return;
+  document.getElementById('reencode-modal').style.display='none';
+  reencodeReady=null;
+}
+async function prepareReencode(){
+  if(reencodeBusy)return;
+  const id=reencodeProfileId();
+  if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)){
+    toast('有効な Profile Set ID を入力してください','error');return;
+  }
+  const btn=document.getElementById('reencode-check');btn.disabled=true;
+  clearReencodePreview();
+  const preview=document.getElementById('reencode-preview');
+  preview.textContent='Profile Set を検証しています...';
+  try{
+    const profileResponse=await bvGet(`/bv/configuration/v1/profile-sets/${encodeURIComponent(id)}`);
+    const profile=profileResponse.profile_set;
+    if(!profile||profile.id?.toLowerCase()!==id.toLowerCase())throw new Error('Profile Set の ID が一致しません');
+    const rows=[];let failures=0;
+    for(const vodId of reencodeTargets){
+      try{
+        const response=await bvGet(`/bv/cms/v1/vods/${encodeURIComponent(vodId)}`);
+        const vod=response.vod;
+        if(!vod||vod.id!==vodId)throw new Error('VOD ID の不一致');
+        if(vod.source?.type!=='SOURCE_TYPE_LIBRARY'||!vod.source?.library?.video?.id)throw new Error('Library 元動画 ID がありません');
+        // Preserve original source, not the output of any previous encoding.
+        rows.push({id:vodId,name:vod.name||vodId,sourceId:vod.source.library.video.id,
+          currentProfile:vod.profile_set?.name||vod.profile_set?.id||'—',status:vod.status||'—'});
+      }catch(e){failures++;rows.push({id:vodId,error:e.message});}
+    }
+    const heading=document.createElement('div');
+    heading.textContent=`Profile: ${profile.name||REENCODE_PROFILES[id]||id} (${id}) / ${rows.length} 件、検証エラー ${failures} 件`;
+    preview.replaceChildren(heading);
+    const ul=document.createElement('div');ul.style.marginTop='8px';
+    rows.forEach(row=>{
+      const line=document.createElement('div');line.style.padding='6px 0';line.style.borderBottom='1px solid var(--border)';
+      line.textContent=row.error?`❌ ${row.id}: ${row.error}`:`✅ ${row.name} | 現在: ${row.currentProfile} | ${row.status}`;
+      ul.appendChild(line);
+    });
+    preview.appendChild(ul);
+    if(failures)throw new Error(`${failures} 件の検証が失敗したため実行できません`);
+    if(!rows.length)throw new Error('対象の VOD がありません');
+    reencodeReady={id,profileName:profile.name||id,rows,base:BASE(),org:cfg('org_id')};
+    document.getElementById('reencode-submit').disabled=false;
+  }catch(e){reencodeReady=null;reencodeLog('❌ 検証失敗: '+e.message);toast('検証失敗: '+e.message,'error');}
+  finally{btn.disabled=false;}
+}
+async function executeReencode(){
+  const ready=reencodeReady;
+  if(!ready||reencodeBusy)return;
+  if(reencodeProfileId()!==ready.id||BASE()!==ready.base||cfg('org_id')!==ready.org){clearReencodePreview();toast('設定変更後は再検証してください','error');return;}
+  const qa=ready.base.toLowerCase().includes('qa');
+  const message=`${qa?'QA':'⚠️ PROD / QA 以外の環境'}\n対象: ${ready.rows.length} 件\nProfile: ${ready.profileName}\n\n既存 VOD の再エンコードを送信します。続けますか？`;
+  if(!window.confirm(message))return;
+  reencodeBusy=true;
+  document.getElementById('reencode-check').disabled=true;
+  document.getElementById('reencode-submit').disabled=true;
+  document.getElementById('reencode-close').disabled=true;
+  let ok=0,fail=0;
+  reencodeLog(`開始：${ready.rows.length} 件 / ${ready.profileName}`);
+  try{
+    for(const item of ready.rows){
+      try{
+        const payload={name:item.name,profile_set_id:ready.id,pte:{profile:'PTE_PROFILE_UNSPECIFIED'},
+          queue:'QUEUE_STANDARD',source:{type:'SOURCE_TYPE_LIBRARY',library:{video:{id:item.sourceId}}}};
+        const result=await bvPost(`/bv/cms/v1/vods/${encodeURIComponent(item.id)}/encodings`,payload);
+        ok++;
+        const encoding=result.vod_encoding||{};
+        reencodeLog(`✅ 受付: ${item.name} / encoding: ${encoding.id||'—'} / ${encoding.status||'submitted'}`);
+      }catch(e){fail++;reencodeLog(`❌ 失敗: ${item.name} / ${e.message}`);}
+    }
+    reencodeLog(`完了：受付 ${ok} 件、失敗 ${fail} 件。受付はエンコード完了を意味しません。`);
+    toast(`Re-encode 受付 ${ok} 件 / 失敗 ${fail} 件`,fail?'error':'success');
+  }finally{
+    reencodeBusy=false;reencodeReady=null;
+    document.getElementById('reencode-check').disabled=false;
+    document.getElementById('reencode-close').disabled=false;
+  }
+}
+// ════ END RE-ENCODE ═══════════════════════════════════════
 
 // ════ INIT ═══════════════════════════════════════════════
 loadSettings();
