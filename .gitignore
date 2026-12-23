@@ -34,3 +34,9 @@ cpm_subtitle_audit/
 # Keep only the current dashboard source. Earlier snapshots remain local history.
 bv-dashboard-fixed-20260817*.html
 !bv-dashboard-fixed-20260817-v6.html
+
+# Reproducible release metadata, never operational exports.
+!release-source.json
+/public/
+/output/
+/.playwright-cli/
